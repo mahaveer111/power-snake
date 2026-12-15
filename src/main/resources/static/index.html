@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Power Snakes & Ladders</title>
+  <link rel="icon" type="image/png" href="/logo.png" />
+  <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+  <style>
+    :root {
+      --board-size: 520px;
+      --cell-size: 52px;
+      --token-size: 16px;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      font-family: "Segoe UI", Arial, sans-serif;
+      background: radial-gradient(circle at top, #1b2436, #0f131c 70%);
+      color: #f4f6fb;
+      margin: 0;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .header-brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 10px;
+      width: 100%;
+      max-width: 1040px;
+      justify-content: center;
+    }
+    .logo-badge {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      background: linear-gradient(135deg, #ffd166, #ef4444, #38bdf8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      box-shadow: 0 6px 18px rgba(255, 209, 102, 0.25);
+      border: 2px solid #ffd166;
+      overflow: hidden;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .logo-badge img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    h1 { margin: 0; color: #ffd166; font-size: clamp(20px, 4.5vw, 28px); line-height: 1.15; }
+    .sub-tag { font-size: clamp(10px, 2.5vw, 12px); color: #94a3b8; letter-spacing: 0.4px; }
+
+    .turn-banner, .sudden-banner, .winner-banner {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      margin-bottom: 10px;
+      font-size: 14px;
+      font-weight: bold;
+      width: 100%;
+      max-width: 1040px;
+      text-align: center;
+    }
+    .turn-banner {
+      background: linear-gradient(90deg, #059669, #10b981);
+      color: #fff;
+      box-shadow: 0 0 14px rgba(16, 185, 129, 0.45);
+    }
+    .sudden-banner {
+      background: linear-gradient(90deg, #991b1b, #dc2626);
+      color: #fff;
+      animation: pulseAlert 1.2s infinite;
+    }
+    .winner-banner {
+      background: linear-gradient(90deg, #ca8a04, #eab308);
+      color: #111827;
+    }
+    @keyframes pulseAlert {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.5); }
+      50% { box-shadow: 0 0 16px 3px rgba(239, 68, 68, 0.75); }
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      align-items: center;
+      background: rgba(28, 34, 48, 0.96);
+      border: 1px solid #2d374d;
+      padding: 10px;
+      border-radius: 12px;
+      margin-bottom: 10px;
+      width: 100%;
+      max-width: 1040px;
+    }
+    .tourney-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #12161f;
+      border: 1px solid #353f54;
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      min-height: 40px;
+    }
+    .step-btn {
+      padding: 5px 10px;
+      font-size: 14px;
+      background: #334155;
+      min-height: 32px;
+    }
+    .step-btn:hover { background: #475569; }
+    input, button, select {
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: 1px solid #353f54;
+      font-size: 14px;
+      min-height: 40px;
+    }
+    input, select { background: #12161f; color: #fff; }
+    button {
+      background: #2563eb;
+      color: #fff;
+      cursor: pointer;
+      font-weight: bold;
+      transition: transform 0.12s ease, background 0.15s ease, box-shadow 0.2s ease;
+    }
+    button:hover { background: #3b82f6; transform: translateY(-1px); }
+    button:active { transform: scale(0.97); }
+    button.my-turn-glow {
+      background: #16a34a;
+      box-shadow: 0 0 14px rgba(34, 197, 94, 0.75);
+    }
+    button.my-turn-glow:hover { background: #22c55e; }
+    .mute-btn { background: #334155; }
+    .mute-btn:hover { background: #475569; }
+    .play-again-btn { background: #15803d; }
+    .play-again-btn:hover { background: #16a34a; }
+
+    .main {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      justify-content: center;
+      align-items: flex-start;
+      width: 100%;
+      max-width: 1040px;
+    }
+    .board-wrapper {
+      position: relative;
+      width: var(--board-size);
+      height: var(--board-size);
+      border: 3px solid #ffd166;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 12px 28px rgba(0,0,0,0.45);
+      flex-shrink: 0;
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(10, var(--cell-size));
+      grid-template-rows: repeat(10, var(--cell-size));
+      width: var(--board-size);
+      height: var(--board-size);
+    }
+    .svg-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: var(--board-size);
+      height: var(--board-size);
+      pointer-events: none;
+      z-index: 2;
+    }
+    .cell {
+      border: 1px solid rgba(255,255,255,0.08);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 2px;
+      font-size: clamp(8px, 2.2vw, 11px);
+      position: relative;
+      background: #202838;
+      z-index: 1;
+      overflow: hidden;
+    }
+    .cell.alt { background: #273145; }
+    .cell.ladder { background: #1d4ed833; }
+    .cell.snake { background: #dc262633; }
+    .cell.power { background: #d9770644; }
+    .tokens {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1px;
+      z-index: 3;
+    }
+    .token {
+      width: var(--token-size);
+      height: var(--token-size);
+      border-radius: 50%;
+      border: 1.5px solid #fff;
+      font-size: clamp(7px, 1.9vw, 9px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #000;
+      font-weight: bold;
+      box-shadow: 0 0 6px rgba(0,0,0,0.6);
+    }
+
+    .side-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      width: 100%;
+      max-width: 390px;
+      flex: 1 1 320px;
+    }
+    .panel {
+      background: rgba(28, 34, 48, 0.96);
+      border: 1px solid #2d374d;
+      padding: 13px;
+      border-radius: 12px;
+    }
+    .dice-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: #12161f;
+      border: 1px solid #353f54;
+      padding: 8px 12px;
+      border-radius: 10px;
+      margin-top: 8px;
+    }
+    .dice-cube {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, #ffd166, #f59e0b);
+      color: #111827;
+      font-weight: bold;
+      font-size: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 10px rgba(245, 158, 11, 0.3);
+      flex-shrink: 0;
+    }
+    .dice-cube.rolling {
+      animation: rollSpin 0.45s ease-in-out;
+    }
+    @keyframes rollSpin {
+      0% { transform: rotate(0deg) scale(1); }
+      50% { transform: rotate(190deg) scale(1.2); }
+      100% { transform: rotate(360deg) scale(1); }
+    }
+
+    .log {
+      background: #12161f;
+      padding: 10px;
+      border-radius: 8px;
+      height: 120px;
+      overflow-y: auto;
+      font-size: 12.5px;
+      margin-top: 8px;
+    }
+    .player-card {
+      background: #252e40;
+      padding: 8px 10px;
+      border-radius: 8px;
+      margin-bottom: 8px;
+      font-size: 13px;
+    }
+    .player-card.active-turn-card {
+      background: #1e3a34;
+      border: 1px solid #10b981;
+    }
+    .rules-list {
+      margin: 6px 0 0 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: #cbd5e1;
+      line-height: 1.5;
+    }
+    table.lb-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+      margin-top: 6px;
+    }
+    table.lb-table th, table.lb-table td {
+      padding: 6px 8px;
+      text-align: left;
+      border-bottom: 1px solid #2e394f;
+    }
+    table.lb-table th { color: #ffd166; }
+
+    footer {
+      margin-top: auto;
+      padding-top: 20px;
+      text-align: center;
+      color: #cbd5e1;
+      font-size: 13.5px;
+      border-top: 1px solid #263042;
+      width: 100%;
+      max-width: 1040px;
+    }
+    footer span.brand { color: #ffd166; font-weight: bold; }
+
+    @media (max-width: 600px) {
+      :root {
+        --board-size: 320px;
+        --cell-size: 32px;
+        --token-size: 11px;
+      }
+      .controls > input {
+        flex: 1 1 110px;
+        min-width: 0;
+      }
+      .controls > button {
+        flex: 1 1 auto;
+      }
+      .side-col {
+        max-width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="header-brand">
+    <div class="logo-badge" title="Power Snakes & Ladders Logo">
+      <img src="/logo.png" alt="Power Snakes Logo" onload="this.dataset.loaded='1'" onerror="this.style.display='none'; this.parentElement.textContent='🐍⚡';" />
+    </div>
+    <div>
+      <h1>Power Snakes &amp; Ladders</h1>
+      <div class="sub-tag">ALL DEVICES &bull; WEB &amp; PLAY STORE READY &bull; LIVE SYNC</div>
+    </div>
+  </div>
+
+  <div id="turnBanner" class="turn-banner">
+    🎯 YOUR TURN! Roll the Dice or use a Power!
+  </div>
+
+  <div id="suddenBanner" class="sudden-banner">
+    🔥 SUDDEN DEATH ACTIVE: Snake bites reset to 1, rolling 6 slides back 2, no bonus roll!
+  </div>
+
+  <div id="winnerBanner" class="winner-banner">
+    <span id="winnerText"></span>
+    <button id="bannerActionBtn" class="play-again-btn" onclick="restartGame()">Play Again</button>
+  </div>
+
+  <div class="controls" id="authBox">
+    <input id="authUsername" placeholder="Username" value="ayush" style="width:115px;" />
+    <input id="authPassword" type="password" placeholder="Password" value="1234" style="width:115px;" />
+    <input id="authDisplayName" placeholder="Display Name" value="Ayush" style="width:115px;" />
+    <button type="button" onclick="registerUser()">Register</button>
+    <button type="button" onclick="loginUser()">Login</button>
+    <span id="loggedUserBadge" style="color:#ffd166; font-size:13px;">Not logged in</span>
+    <button type="button" id="muteBtn" class="mute-btn" onclick="toggleSound()">🔊 Sound On</button>
+  </div>
+
+  <div class="controls">
+    <input id="playerName" placeholder="Player name" value="Ayush" style="width:105px;" />
+    <button onclick="createPlayer()">1. Quick Player</button>
+
+    <div class="tourney-box">
+      <span>Series:</span>
+      <button type="button" class="step-btn" onclick="changeSeries(-2)">-</button>
+      <b id="seriesLabel">Best of 3</b>
+      <button type="button" class="step-btn" onclick="changeSeries(2)">+</button>
+    </div>
+
+    <div class="tourney-box">
+      <span>Hard:</span>
+      <button type="button" class="step-btn" onclick="changeHard(-1)">-</button>
+      <b id="hardLabel">Lv 1</b>
+      <button type="button" class="step-btn" onclick="changeHard(1)">+</button>
+    </div>
+
+    <button onclick="createRoom()">2. Create Room</button>
+    <input id="roomCodeInput" placeholder="Room Code" style="width: 92px;" />
+    <button type="button" onclick="copyRoomCode()">📋 Copy</button>
+    <button onclick="joinRoom()">3. Join Room</button>
+    <button onclick="startGame()">4. Start Game</button>
+    <button id="rollBtn" onclick="rollDice(false)">Roll Dice</button>
+    <button id="boostBtn" onclick="rollDice(true)">Roll + Boost (+2)</button>
+  </div>
+
+  <div class="main">
+    <div class="board-wrapper">
+      <div id="board" class="board"></div>
+      <svg id="boardOverlay" class="svg-overlay"></svg>
+    </div>
+
+    <div class="side-col">
+      <div class="panel">
+        <div><b>Player ID:</b> <span id="myPlayerId">-</span> | <b>Room:</b> <span id="roomCode">-</span> (<span id="roomId">-</span>)</div>
+        <div style="margin-top:6px;"><b>Series:</b> <span id="activeSeries">Best of 3</span> | <b>Round:</b> <span id="roundNum">1</span> | <b>Hard:</b> <span id="activeHard">1</span></div>
+        <div style="margin-top:6px;"><b>Status:</b> <span id="status">-</span> | <b>Turn ID:</b> <span id="turnId">-</span></div>
+
+        <div class="dice-row">
+          <div>
+            <div style="font-size:12px; color:#94a3b8;">Last Event</div>
+            <div id="eventText" style="font-size:13px; margin-top:2px;">Ready</div>
+          </div>
+          <div id="diceCube" class="dice-cube">🎲</div>
+        </div>
+
+        <hr style="border-color:#353f54; margin:10px 0;" />
+        <div><b>Swap Power Target:</b></div>
+        <div style="display:flex; gap:6px; margin-top:6px;">
+          <select id="swapTargetSelect" style="flex:1;"></select>
+          <button onclick="useSwap()">Use Swap</button>
+        </div>
+
+        <hr style="border-color:#353f54; margin:10px 0;" />
+        <div><b>Players in Room:</b></div>
+        <div id="playersList" style="margin-top:6px;"></div>
+
+        <div><b>Game Log:</b></div>
+        <div id="log" class="log"></div>
+      </div>
+
+      <div class="panel">
+        <b>🏆 Leaderboard &amp; Wins Board</b>
+        <table class="lb-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Player</th>
+              <th>Series</th>
+              <th>Total Wins</th>
+            </tr>
+          </thead>
+          <tbody id="leaderboardBody">
+            <tr><td colspan="4" style="color:#94a3b8;">No match data yet</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <b>⚡ Quick Rules &amp; Powers</b>
+        <ul class="rules-list">
+          <li><b>🎲 6:</b> Bonus turn (in <b>Sudden Death</b>, rolling 6 moves back 2 steps!).</li>
+          <li><b>🛡️ Shield:</b> Blocks one snake bite automatically.</li>
+          <li><b>⚡ Boost (+2):</b> Adds +2 steps to your dice roll.</li>
+          <li><b>🔄 Swap:</b> Swaps your tile position with another player.</li>
+          <li><b>🪜 Ladder / 🐍 Snake:</b> Climb up or slide down (reset to 1 in Sudden Death).</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    Power Snakes &amp; Ladders &bull; <span class="brand">Launched by Ayush Vyas</span>
+  </footer>
+
+  <script>
+    const ORIGIN = window.location.origin;
+    const API = `${ORIGIN}/api`;
+    let myPlayerId = null;
+    let roomId = null;
+    let stateData = null;
+    let bestOf = 3;
+    let hardLevel = 1;
+    let stompClient = null;
+    let subscribedRoomId = null;
+    let lastEventRendered = "";
+    let soundEnabled = true;
+    let audioCtx = null;
+
+    const COLOR_MAP = {
+      RED: "#ef4444",
+      BLUE: "#3b82f6",
+      GREEN: "#22c55e",
+      YELLOW: "#eab308"
+    };
+
+    function getBoardMetrics() {
+      const boardSize = document.getElementById("board").clientWidth || 520;
+      const cellSize = boardSize / 10;
+      return { boardSize, cellSize };
+    }
+
+    function playTone(freq, duration, type = "sine", delay = 0) {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AudioContextClass();
+        }
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime + delay);
+        gain.gain.setValueAtTime(0.12, audioCtx.currentTime + delay);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + delay + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(audioCtx.currentTime + delay);
+        osc.stop(audioCtx.currentTime + delay + duration);
+      } catch (e) {}
+    }
+
+    function playSfxForEvent(ev) {
+      if (!ev) return;
+      if (ev.includes("CHAMPION") || ev.includes("won by")) {
+        playTone(523.25, 0.14, "triangle", 0);
+        playTone(659.25, 0.14, "triangle", 0.13);
+        playTone(783.99, 0.25, "triangle", 0.26);
+      } else if (ev.includes("Ladder")) {
+        playTone(440, 0.11, "sine", 0);
+        playTone(554.37, 0.11, "sine", 0.1);
+        playTone(659.25, 0.16, "sine", 0.2);
+      } else if (ev.includes("Snake") || ev.includes("SUDDEN DEATH")) {
+        playTone(330, 0.14, "sawtooth", 0);
+        playTone(220, 0.22, "sawtooth", 0.13);
+      } else if (ev.includes("Power Tile")) {
+        playTone(587.33, 0.12, "square", 0);
+        playTone(880, 0.16, "square", 0.11);
+      } else {
+        playTone(420, 0.08, "sine", 0);
+      }
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      document.getElementById("muteBtn").innerText = soundEnabled ? "🔊 Sound On" : "🔇 Sound Off";
+    }
+
+    function copyRoomCode() {
+      const code = document.getElementById("roomCodeInput").value.trim() || document.getElementById("roomCode").innerText;
+      if (!code || code === "-") return alert("No room code to copy yet");
+      navigator.clipboard?.writeText(code);
+      addLog(`Copied Room Code: ${code}`);
+    }
+
+    function connectWebSocket(targetRoomId) {
+      if (!targetRoomId || typeof SockJS === "undefined" || typeof Stomp === "undefined") return;
+      if (stompClient && stompClient.connected && subscribedRoomId === targetRoomId) return;
+
+      const sock = new SockJS(`${ORIGIN}/ws`);
+      const client = Stomp.over(sock);
+      client.debug = null;
+
+      client.connect({}, () => {
+        stompClient = client;
+        subscribedRoomId = targetRoomId;
+        client.subscribe(`/topic/rooms/${targetRoomId}`, (msg) => {
+          const payload = JSON.parse(msg.body);
+          renderState(payload);
+        });
+      });
+    }
+
+    function animateDice(val) {
+      const cube = document.getElementById("diceCube");
+      cube.classList.remove("rolling");
+      void cube.offsetWidth;
+      cube.classList.add("rolling");
+      if (val) cube.innerText = val;
+    }
+
+    function changeSeries(delta) {
+      if (delta > 0) bestOf = 5;
+      else if (delta < 0) bestOf = 3;
+      else bestOf = bestOf === 3 ? 5 : 3;
+
+      document.getElementById("seriesLabel").innerText = `Best of ${bestOf}`;
+      document.getElementById("activeSeries").innerText = `Best of ${bestOf}`;
+    }
+
+    function changeHard(delta) {
+      hardLevel = Math.max(1, Math.min(5, hardLevel + delta));
+      document.getElementById("hardLabel").innerText = `Lv ${hardLevel}`;
+      document.getElementById("activeHard").innerText = `${hardLevel}`;
+    }
+
+    function addLog(msg) {
+      const el = document.getElementById("log");
+      el.innerHTML = `<div>• ${msg}</div>` + el.innerHTML;
+    }
+
+    function tileCenter(tileNum, cellSize) {
+      const idx = tileNum - 1;
+      const rowFromBottom = Math.floor(idx / 10);
+      const colInRow = idx % 10;
+      const actualCol = (rowFromBottom % 2 === 0) ? colInRow : (9 - colInRow);
+      const gridRow = 9 - rowFromBottom;
+      return {
+        x: actualCol * cellSize + cellSize / 2,
+        y: gridRow * cellSize + cellSize / 2
+      };
+    }
+
+    function drawSvgLines(ladders, snakes) {
+      const svg = document.getElementById("boardOverlay");
+      const { boardSize, cellSize } = getBoardMetrics();
+      svg.setAttribute("viewBox", `0 0 ${boardSize} ${boardSize}`);
+      svg.innerHTML = "";
+
+      Object.entries(ladders || {}).forEach(([fromStr, toStr]) => {
+        const p1 = tileCenter(Number(fromStr), cellSize);
+        const p2 = tileCenter(Number(toStr), cellSize);
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const offset = Math.max(3, cellSize * 0.11);
+        const nx = (-dy / len) * offset;
+        const ny = (dx / len) * offset;
+
+        svg.innerHTML += `
+          <line x1="${p1.x + nx}" y1="${p1.y + ny}" x2="${p2.x + nx}" y2="${p2.y + ny}" stroke="#38bdf8" stroke-width="2.5" opacity="0.85" />
+          <line x1="${p1.x - nx}" y1="${p1.y - ny}" x2="${p2.x - nx}" y2="${p2.y - ny}" stroke="#38bdf8" stroke-width="2.5" opacity="0.85" />
+        `;
+      });
+
+      Object.entries(snakes || {}).forEach(([headStr, tailStr]) => {
+        const p1 = tileCenter(Number(headStr), cellSize);
+        const p2 = tileCenter(Number(tailStr), cellSize);
+        const midX = (p1.x + p2.x) / 2 + cellSize * 0.35;
+        const midY = (p1.y + p2.y) / 2 - cellSize * 0.27;
+
+        svg.innerHTML += `
+          <path d="M ${p1.x} ${p1.y} Q ${midX} ${midY} ${p2.x} ${p2.y}" fill="none" stroke="#f87171" stroke-width="3.2" stroke-linecap="round" opacity="0.88" />
+          <circle cx="${p1.x}" cy="${p1.y}" r="${Math.max(3.5, cellSize * 0.09)}" fill="#ef4444" />
+        `;
+      });
+    }
+
+    function buildBoard() {
+      const board = document.getElementById("board");
+      board.innerHTML = "";
+      const ladders = stateData?.ladders || {};
+      const snakes = stateData?.snakes || {};
+      const powers = stateData?.powerTiles || [];
+      const players = stateData?.players || [];
+
+      for (let row = 9; row >= 0; row--) {
+        const leftToRight = ((9 - row) % 2 === 0);
+        for (let col = 0; col < 10; col++) {
+          const actualCol = leftToRight ? col : (9 - col);
+          const tileNum = row * 10 + actualCol + 1;
+
+          const cell = document.createElement("div");
+          cell.className = "cell " + ((row + col) % 2 === 0 ? "alt" : "");
+
+          let badge = "";
+          if (ladders[tileNum]) {
+            cell.classList.add("ladder");
+            badge = `🪜${ladders[tileNum]}`;
+          } else if (snakes[tileNum]) {
+            cell.classList.add("snake");
+            badge = `🐍${snakes[tileNum]}`;
+          } else if (powers.includes(tileNum)) {
+            cell.classList.add("power");
+            badge = `⚡`;
+          }
+
+          const here = players.filter(p => p.position === tileNum);
+          const tokensHtml = here.map(p =>
+            `<div class="token" title="${p.playerName} (Tile ${p.position})" style="background:${COLOR_MAP[p.tokenColor] || '#fff'}">${p.playerName[0]}</div>`
+          ).join("");
+
+          cell.innerHTML = `<div style="display:flex;justify-content:space-between;gap:1px;"><span>${tileNum}</span><span style="font-size:0.8em;">${badge}</span></div><div class="tokens">${tokensHtml}</div>`;
+          board.appendChild(cell);
+        }
+      }
+
+      drawSvgLines(ladders, snakes);
+    }
+
+    function renderLeaderboard(rows) {
+      const tbody = document.getElementById("leaderboardBody");
+      if (!rows || rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" style="color:#94a3b8;">No match data yet</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = rows.map((r, i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td><b>${r.name}</b></td>
+          <td>${r.seriesWins ?? 0}</td>
+          <td><span style="color:#4ade80; font-weight:bold;">${r.totalWins ?? 0}</span></td>
+        </tr>
+      `).join("");
+    }
+
+    function renderState(data) {
+      if (!data || !data.room) return;
+      stateData = data;
+      const room = data.room;
+      const players = data.players || [];
+      const seriesWins = data.seriesWins || {};
+      const targetWins = data.targetWins || ((data.bestOf === 5) ? 3 : 2);
+
+      roomId = room.id;
+      connectWebSocket(roomId);
+
+      if (data.bestOf) {
+        bestOf = data.bestOf;
+        document.getElementById("seriesLabel").innerText = `Best of ${bestOf}`;
+        document.getElementById("activeSeries").innerText = `Best of ${bestOf}`;
+      }
+      if (data.hardLevel) {
+        hardLevel = data.hardLevel;
+        document.getElementById("hardLabel").innerText = `Lv ${hardLevel}`;
+        document.getElementById("activeHard").innerText = `${hardLevel}`;
+      }
+      document.getElementById("roundNum").innerText = data.roundNumber || 1;
+      document.getElementById("roomId").innerText = room.id;
+      document.getElementById("roomCode").innerText = room.roomCode;
+      document.getElementById("roomCodeInput").value = room.roomCode;
+      document.getElementById("status").innerText = room.status;
+      document.getElementById("turnId").innerText = room.currentTurnPlayerId || "-";
+
+      const isMyTurn = (room.status === "IN_PROGRESS" && myPlayerId && Number(room.currentTurnPlayerId) === Number(myPlayerId));
+      document.getElementById("turnBanner").style.display = isMyTurn ? "flex" : "none";
+      document.getElementById("rollBtn").classList.toggle("my-turn-glow", Boolean(isMyTurn));
+      document.getElementById("boostBtn").classList.toggle("my-turn-glow", Boolean(isMyTurn));
+
+      if (data.dice) animateDice(data.dice);
+
+      document.getElementById("suddenBanner").style.display = data.suddenDeath ? "flex" : "none";
+
+      const banner = document.getElementById("winnerBanner");
+      const actionBtn = document.getElementById("bannerActionBtn");
+      const winner = players.find(p => p.playerId === room.winnerId);
+
+      if (room.status === "FINISHED") {
+        document.getElementById("winnerText").innerText =
+          `🏆 Series Champion: ${winner ? winner.playerName : "Player #" + room.winnerId}!`;
+        actionBtn.innerText = "New Series";
+        banner.style.display = "flex";
+      } else if (room.status === "ROUND_OVER") {
+        document.getElementById("winnerText").innerText =
+          `🎯 Round ${data.roundNumber || 1} Won by: ${winner ? winner.playerName : "Player #" + room.winnerId}!`;
+        actionBtn.innerText = "Next Round";
+        banner.style.display = "flex";
+      } else {
+        banner.style.display = "none";
+      }
+
+      if (data.event && data.event !== lastEventRendered) {
+        lastEventRendered = data.event;
+        document.getElementById("eventText").innerText = data.event;
+        addLog(data.event);
+        playSfxForEvent(data.event);
+      }
+
+      const pList = document.getElementById("playersList");
+      const sel = document.getElementById("swapTargetSelect");
+      pList.innerHTML = "";
+      sel.innerHTML = "";
+
+      players.forEach(p => {
+        const isTurn = (p.playerId === room.currentTurnPlayerId && room.status === "IN_PROGRESS");
+        const wins = seriesWins[p.playerId] || 0;
+        pList.innerHTML += `
+          <div class="player-card ${isTurn ? "active-turn-card" : ""}" style="border-left: 4px solid ${COLOR_MAP[p.tokenColor] || '#fff'}">
+            <b>${p.playerName}</b> (ID: ${p.playerId}) ${isTurn ? "🎯 TURN" : ""}<br/>
+            Pos: <b>${p.position}</b> | Series: <b>${wins}/${targetWins}</b><br/>
+            🛡️ ${p.shieldCharges} | ⚡ ${p.boostCharges} | 🔄 ${p.swapCharges}
+          </div>`;
+        if (p.playerId !== myPlayerId) {
+          sel.innerHTML += `<option value="${p.playerId}">${p.playerName} (Pos ${p.position})</option>`;
+        }
+      });
+
+      renderLeaderboard(data.leaderboard);
+      buildBoard();
+    }
+
+    async function registerUser() {
+      const username = document.getElementById("authUsername").value.trim();
+      const password = document.getElementById("authPassword").value;
+      const name = document.getElementById("authDisplayName").value.trim() || username;
+
+      const res = await fetch(`${API}/auth/register`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ username, password, name })
+      });
+      const data = await res.json();
+      if (data.error) return alert(data.error);
+
+      myPlayerId = data.id;
+      document.getElementById("playerName").value = data.name;
+      document.getElementById("myPlayerId").innerText = data.id;
+      document.getElementById("loggedUserBadge").innerText = `Logged in: ${data.name} (@${data.username})`;
+      addLog(`Registered & logged in as ${data.name} (ID: ${data.id})`);
+    }
+
+    async function loginUser() {
+      const username = document.getElementById("authUsername").value.trim();
+      const password = document.getElementById("authPassword").value;
+
+      const res = await fetch(`${API}/auth/login`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ username, password })
+      });
+      const data = await res.json();
+      if (data.error) return alert(data.error);
+
+      myPlayerId = data.id;
+      document.getElementById("playerName").value = data.name;
+      document.getElementById("myPlayerId").innerText = data.id;
+      document.getElementById("loggedUserBadge").innerText = `Logged in: ${data.name} (@${data.username})`;
+      addLog(`Logged in as ${data.name} (ID: ${data.id})`);
+    }
+
+    async function createPlayer() {
+      const name = document.getElementById("playerName").value.trim() || "Player";
+      const res = await fetch(`${API}/players`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ name })
+      });
+      const p = await res.json();
+      myPlayerId = p.id;
+      document.getElementById("myPlayerId").innerText = p.id;
+      document.getElementById("loggedUserBadge").innerText = `Guest: ${p.name}`;
+      addLog(`Created player ${p.name} (ID: ${p.id})`);
+    }
+
+    async function createRoom() {
+      if (!myPlayerId) return alert("Login or create player first");
+      const res = await fetch(`${API}/rooms`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ hostPlayerId: myPlayerId, bestOf, hardLevel })
+      });
+      const room = await res.json();
+      roomId = room.id;
+      document.getElementById("roomId").innerText = room.id;
+      document.getElementById("roomCode").innerText = room.roomCode;
+      document.getElementById("roomCodeInput").value = room.roomCode;
+      connectWebSocket(roomId);
+      addLog(`Created ${room.roomCode} (Best of ${bestOf}, Hard Lv ${hardLevel})`);
+      await refreshRoom();
+    }
+
+    async function joinRoom() {
+      if (!myPlayerId) return alert("Login or create player first");
+      const code = document.getElementById("roomCodeInput").value.trim().toUpperCase();
+      const res = await fetch(`${API}/rooms/${code}/join`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ playerId: myPlayerId })
+      });
+      const data = await res.json();
+      if (data.error) return alert(data.error);
+      renderState(data);
+    }
+
+    async function startGame() {
+      if (!roomId) return alert("Create or join room first");
+      const res = await fetch(`${API}/rooms/${roomId}/start`, { method: "POST" });
+      const data = await res.json();
+      renderState(data);
+    }
+
+    async function restartGame() {
+      if (!roomId) return;
+      const res = await fetch(`${API}/rooms/${roomId}/restart`, { method: "POST" });
+      const data = await res.json();
+      if (data.error) return alert(data.error);
+      renderState(data);
+    }
+
+    async function rollDice(useBoost) {
+      if (!roomId || !myPlayerId) return alert("Login and join room first");
+      animateDice("🎲");
+      playTone(280, 0.07, "triangle", 0);
+      const res = await fetch(`${API}/rooms/${roomId}/roll`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ playerId: myPlayerId, useBoost })
+      });
+      const data = await res.json();
+      if (data.error || data.message) {
+        alert(data.message || data.error);
+        return;
+      }
+      renderState(data);
+    }
+
+    async function useSwap() {
+      const targetId = document.getElementById("swapTargetSelect").value;
+      if (!roomId || !myPlayerId || !targetId) return;
+      const res = await fetch(`${API}/rooms/${roomId}/swap`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ playerId: myPlayerId, targetPlayerId: Number(targetId) })
+      });
+      const data = await res.json();
+      renderState(data);
+    }
+
+    async function refreshRoom() {
+      if (!roomId) return;
+      const res = await fetch(`${API}/rooms/${roomId}`);
+      const data = await res.json();
+      renderState(data);
+    }
+
+    window.addEventListener("resize", () => {
+      if (stateData) drawSvgLines(stateData.ladders, stateData.snakes);
+    });
+
+    setInterval(refreshRoom, 8000);
+    buildBoard();
+  </script>
+</body>
+</html>
