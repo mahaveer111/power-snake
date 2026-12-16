@@ -493,7 +493,8 @@ public class PowerSnakeGameService {
         broadcastRoomState(roomId, res);
         return res;
     }
-public Map<String, Object> getRoomState(Long roomId) {
+
+    public Map<String, Object> getRoomState(Long roomId) {
         GameRoom room = roomsById.get(roomId);
         if (room == null) {
             throw new RuntimeException("Room not found");
@@ -535,6 +536,14 @@ public Map<String, Object> getRoomState(Long roomId) {
         state.put("seriesWins", winsMap);
         state.put("leaderboard", leaderboardRows);
         return state;
+    }
+
+    private void broadcastRoomState(Long roomId, Map<String, Object> payload) {
+        try {
+            Map<String, Object> body = (payload != null) ? payload : getRoomState(roomId);
+            messagingTemplate.convertAndSend("/topic/rooms/" + roomId, (Object) body);
+        } catch (Exception ignored) {
+        }
     }
 
     private Map<Integer, Integer> getActiveSnakes(int hardLevel) {
