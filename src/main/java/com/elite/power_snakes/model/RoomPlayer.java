@@ -1,13 +1,7 @@
 package com.elite.power_snakes.model;
 
-import jakarta.persistence.*;
-
-@Entity
-@Table(name = "room_players")
 public class RoomPlayer {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
     private Long roomId;
@@ -22,6 +16,7 @@ public class RoomPlayer {
     private int skipNextTurns = 0;
 
     public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
     public Long getRoomId() { return roomId; }
     public void setRoomId(Long roomId) { this.roomId = roomId; }
     public Long getPlayerId() { return playerId; }
