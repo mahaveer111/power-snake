@@ -508,7 +508,7 @@ public class PowerSnakeGameService {
         int targetWins = (bestOf == 5) ? 3 : 2;
         Map<Long, Integer> winsMap = roomSeriesWins.getOrDefault(roomId, Map.of());
 
-        List> leaderboardRows = new ArrayList<>();
+        List leaderboardRows = new ArrayList<>();
 
         List<Player> allPlayers = new ArrayList<>(playersById.values());
         allPlayers.sort((a, b) -> Integer.compare(b.getTotalWins(), a.getTotalWins()));
