@@ -1,16 +1,9 @@
 package com.elite.power_snakes.model;
 
-import jakarta.persistence.*;
-
-@Entity
-@Table(name = "game_rooms")
 public class GameRoom {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(unique = true, nullable = false)
     private String roomCode;
 
     private String status = "WAITING"; // WAITING, IN_PROGRESS, FINISHED
@@ -27,6 +20,7 @@ public class GameRoom {
     }
 
     public Long getId() { return id; }
+    public void setId(Long id) { this.id = id; }
     public String getRoomCode() { return roomCode; }
     public void setRoomCode(String roomCode) { this.roomCode = roomCode; }
     public String getStatus() { return status; }
