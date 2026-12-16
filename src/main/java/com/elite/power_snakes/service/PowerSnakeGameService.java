@@ -1,20 +1,26 @@
 package com.elite.power_snakes.service;
 
 import com.elite.power_snakes.model.*;
-import com.elite.power_snakes.repository.*;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Service
 public class PowerSnakeGameService {
 
-    private final PlayerRepository playerRepository;
-    private final GameRoomRepository roomRepository;
-    private final RoomPlayerRepository roomPlayerRepository;
+    private final Map<Long, Player> playersById = new ConcurrentHashMap<>();
+    private final Map<String, Player> playersByUsername = new ConcurrentHashMap<>();
+    private final Map<Long, GameRoom> roomsById = new ConcurrentHashMap<>();
+    private final Map<String, GameRoom> roomsByCode = new ConcurrentHashMap<>();
+    private final Map<Long, List<RoomPlayer>> roomPlayersByRoomId = new ConcurrentHashMap<>();
+
+    private final AtomicLong playerIdSeq = new AtomicLong(1);
+    private final AtomicLong roomIdSeq = new AtomicLong(1);
+    private final AtomicLong roomPlayerIdSeq = new AtomicLong(1);
+
     private final SimpMessagingTemplate messagingTemplate;
     private final Random random = new Random();
 
@@ -54,23 +60,70 @@ public class PowerSnakeGameService {
     private static final Set<Integer> POWER_TILES = Set.of(9, 21, 36, 57, 78, 86);
     private static final String[] COLORS = {"RED", "BLUE", "GREEN", "YELLOW"};
 
-    public PowerSnakeGameService(PlayerRepository playerRepository,
-                                 GameRoomRepository roomRepository,
-                                 RoomPlayerRepository roomPlayerRepository,
-                                 SimpMessagingTemplate messagingTemplate) {
-        this.playerRepository = playerRepository;
-        this.roomRepository = roomRepository;
-        this.roomPlayerRepository = roomPlayerRepository;
+    public PowerSnakeGameService(SimpMessagingTemplate messagingTemplate) {
         this.messagingTemplate = messagingTemplate;
+    }
+
+    private Player savePlayer(Player player) {
+        if (player.getId() == null) {
+            player.setId(playerIdSeq.getAndIncrement());
+        }
+        playersById.put(player.getId(), player);
+        if (player.getUsername() != null) {
+            playersByUsername.put(player.getUsername(), player);
+        }
+        return player;
+    }
+
+    private GameRoom saveRoom(GameRoom room) {
+        if (room.getId() == null) {
+            room.setId(roomIdSeq.getAndIncrement());
+        }
+        roomsById.put(room.getId(), room);
+        if (room.getRoomCode() != null) {
+            roomsByCode.put(room.getRoomCode(), room);
+        }
+        return room;
+    }
+
+    private RoomPlayer saveRoomPlayer(RoomPlayer rp) {
+        if (rp.getId() == null) {
+            rp.setId(roomPlayerIdSeq.getAndIncrement());
+        }
+        List<RoomPlayer> list = roomPlayersByRoomId.computeIfAbsent(rp.getRoomId(), k -> Collections.synchronizedList(new ArrayList<>()));
+        boolean updated = false;
+        synchronized (list) {
+            for (int i = 0; i < list.size(); i++) {
+                if (Objects.equals(list.get(i).getId(), rp.getId())) {
+                    list.set(i, rp);
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                list.add(rp);
+            }
+        }
+        return rp;
+    }
+
+    private List<RoomPlayer> getRoomPlayersSorted(Long roomId) {
+        List<RoomPlayer> list = roomPlayersByRoomId.getOrDefault(roomId, List.of());
+        List<RoomPlayer> copy;
+        synchronized (list) {
+            copy = new ArrayList<>(list);
+        }
+        copy.sort(Comparator.comparing(RoomPlayer::getId, Comparator.nullsLast(Comparator.naturalOrder())));
+        return copy;
     }
 
     public Player createPlayer(String name) {
         String clean = (name == null || name.isBlank()) ? "Player" : name.trim();
         Player p = new Player(clean);
-        if (p.getUsername() == null || p.getUsername().isBlank()) {
+        if (p.getUsername() == null || p.getUsername().isBlank() || playersByUsername.containsKey(p.getUsername())) {
             p.setUsername(clean + "_" + (random.nextInt(9000) + 1000));
         }
-        return playerRepository.save(p);
+        return savePlayer(p);
     }
 
     public Player registerPlayer(String username, String password, String name) {
@@ -81,12 +134,12 @@ public class PowerSnakeGameService {
             throw new RuntimeException("Username and password are required");
         }
 
-        if (playerRepository.findByUsername(cleanUsername).isPresent()) {
+        if (playersByUsername.containsKey(cleanUsername)) {
             throw new RuntimeException("Username already exists");
         }
 
         Player player = new Player(cleanUsername, password, displayName);
-        return playerRepository.save(player);
+        return savePlayer(player);
     }
 
     public Player loginPlayer(String username, String password) {
@@ -94,25 +147,23 @@ public class PowerSnakeGameService {
             throw new RuntimeException("Please enter username and password");
         }
 
-        Player player = playerRepository.findByUsername(username.trim())
-                .orElseThrow(() -> new RuntimeException("Invalid username or password"));
-
-        if (!password.equals(player.getPassword())) {
+        Player player = playersByUsername.get(username.trim());
+        if (player == null || !password.equals(player.getPassword())) {
             throw new RuntimeException("Invalid username or password");
         }
 
         return player;
     }
 
-    @Transactional
     public GameRoom createRoom(Long hostPlayerId) {
         return createRoom(hostPlayerId, 3, 1);
     }
 
-    @Transactional
     public GameRoom createRoom(Long hostPlayerId, int bestOf, int hardLevel) {
-        Player host = playerRepository.findById(hostPlayerId)
-                .orElseThrow(() -> new RuntimeException("Player not found"));
+        Player host = playersById.get(hostPlayerId);
+        if (host == null) {
+            throw new RuntimeException("Player not found");
+        }
 
         int normalizedBestOf = (bestOf == 5) ? 5 : 3;
         int normalizedHard = Math.max(1, Math.min(5, hardLevel));
@@ -121,7 +172,7 @@ public class PowerSnakeGameService {
         GameRoom room = new GameRoom(code);
         room.setStatus("WAITING");
         room.setCurrentTurnPlayerId(host.getId());
-        room = roomRepository.save(room);
+        room = saveRoom(room);
 
         roomBestOf.put(room.getId(), normalizedBestOf);
         roomHardLevel.put(room.getId(), normalizedHard);
@@ -137,25 +188,28 @@ public class PowerSnakeGameService {
         rp.setPlayerName(host.getName());
         rp.setTokenColor(COLORS[0]);
         rp.setPosition(1);
-        roomPlayerRepository.save(rp);
+        saveRoomPlayer(rp);
 
         broadcastRoomState(room.getId(), null);
         return room;
     }
 
-    @Transactional
     public Map<String, Object> joinRoom(String roomCode, Long playerId) {
-        GameRoom room = roomRepository.findByRoomCode(roomCode)
-                .orElseThrow(() -> new RuntimeException("Room not found"));
+        GameRoom room = roomsByCode.get(roomCode);
+        if (room == null) {
+            throw new RuntimeException("Room not found");
+        }
 
         if (!"WAITING".equals(room.getStatus())) {
             throw new RuntimeException("Game already started or finished");
         }
 
-        Player player = playerRepository.findById(playerId)
-                .orElseThrow(() -> new RuntimeException("Player not found"));
+        Player player = playersById.get(playerId);
+        if (player == null) {
+            throw new RuntimeException("Player not found");
+        }
 
-        List<RoomPlayer> players = roomPlayerRepository.findByRoomIdOrderByIdAsc(room.getId());
+        List<RoomPlayer> players = getRoomPlayersSorted(room.getId());
         if (players.size() >= 4) {
             throw new RuntimeException("Room is full (max 4 players)");
         }
@@ -168,7 +222,7 @@ public class PowerSnakeGameService {
             rp.setPlayerName(player.getName());
             rp.setTokenColor(COLORS[players.size()]);
             rp.setPosition(1);
-            roomPlayerRepository.save(rp);
+            saveRoomPlayer(rp);
         }
 
         roomSeriesWins.computeIfAbsent(room.getId(), k -> new ConcurrentHashMap<>())
@@ -179,12 +233,13 @@ public class PowerSnakeGameService {
         return state;
     }
 
-    @Transactional
     public Map<String, Object> startGame(Long roomId) {
-        GameRoom room = roomRepository.findById(roomId)
-                .orElseThrow(() -> new RuntimeException("Room not found"));
+        GameRoom room = roomsById.get(roomId);
+        if (room == null) {
+            throw new RuntimeException("Room not found");
+        }
 
-        List<RoomPlayer> players = roomPlayerRepository.findByRoomIdOrderByIdAsc(roomId);
+        List<RoomPlayer> players = getRoomPlayersSorted(roomId);
         if (players.size() < 2) {
             throw new RuntimeException("At least 2 players required to start");
         }
@@ -200,7 +255,7 @@ public class PowerSnakeGameService {
 
         room.setStatus("IN_PROGRESS");
         room.setCurrentTurnPlayerId(players.get(0).getPlayerId());
-        roomRepository.save(room);
+        saveRoom(room);
 
         Map<String, Object> state = getRoomState(roomId);
         state.put("event", "Match started! " + players.get(0).getPlayerName() + "'s turn.");
@@ -208,10 +263,11 @@ public class PowerSnakeGameService {
         return state;
     }
 
-    @Transactional
     public Map<String, Object> rollDice(Long roomId, Long playerId, boolean useBoost) {
-        GameRoom room = roomRepository.findById(roomId)
-                .orElseThrow(() -> new RuntimeException("Room not found"));
+        GameRoom room = roomsById.get(roomId);
+        if (room == null) {
+            throw new RuntimeException("Room not found");
+        }
 
         if (!"IN_PROGRESS".equals(room.getStatus())) {
             throw new RuntimeException("Game is not in progress");
@@ -225,7 +281,7 @@ public class PowerSnakeGameService {
         boolean suddenDeath = roomSuddenDeath.getOrDefault(roomId, false);
         Map<Integer, Integer> activeSnakes = getActiveSnakes(hardLevel);
 
-        List<RoomPlayer> players = roomPlayerRepository.findByRoomIdOrderByIdAsc(roomId);
+        List<RoomPlayer> players = getRoomPlayersSorted(roomId);
         RoomPlayer currentRp = players.stream()
                 .filter(p -> p.getPlayerId().equals(playerId))
                 .findFirst()
@@ -235,10 +291,10 @@ public class PowerSnakeGameService {
 
         if (currentRp.getSkipNextTurns() > 0) {
             currentRp.setSkipNextTurns(currentRp.getSkipNextTurns() - 1);
-            roomPlayerRepository.save(currentRp);
+            saveRoomPlayer(currentRp);
             eventLog = currentRp.getPlayerName() + " skipped turn (freeze effect).";
             advanceTurn(room, players, currentRp.getPlayerId());
-            roomRepository.save(room);
+            saveRoom(room);
 
             Map<String, Object> res = getRoomState(roomId);
             res.put("dice", 1);
@@ -295,7 +351,7 @@ public class PowerSnakeGameService {
             }
         }
 
-        roomPlayerRepository.save(currentRp);
+        saveRoomPlayer(currentRp);
 
         if (currentRp.getPosition() == 100) {
             int bestOf = roomBestOf.getOrDefault(roomId, 3);
@@ -312,12 +368,13 @@ public class PowerSnakeGameService {
             if (newWins >= targetWins || suddenDeath) {
                 room.setStatus("FINISHED");
                 room.setWinnerId(currentRp.getPlayerId());
-                roomRepository.save(room);
+                saveRoom(room);
 
-                playerRepository.findById(currentRp.getPlayerId()).ifPresent(p -> {
-                    p.setTotalWins(p.getTotalWins() + 1);
-                    playerRepository.save(p);
-                });
+                Player winnerPlayer = playersById.get(currentRp.getPlayerId());
+                if (winnerPlayer != null) {
+                    winnerPlayer.setTotalWins(winnerPlayer.getTotalWins() + 1);
+                    savePlayer(winnerPlayer);
+                }
                 eventLog += " -> SERIES CHAMPION: " + currentRp.getPlayerName() + "!";
             } else {
                 boolean isTieScore = (bestOf == 3 && newWins == 1 && winsMap.values().stream().filter(w -> w == 1).count() >= 2)
@@ -328,7 +385,7 @@ public class PowerSnakeGameService {
                 }
                 room.setStatus("ROUND_OVER");
                 room.setWinnerId(currentRp.getPlayerId());
-                roomRepository.save(room);
+                saveRoom(room);
                 eventLog += " -> Click Next Round to continue!";
             }
         } else {
@@ -338,7 +395,7 @@ public class PowerSnakeGameService {
             } else {
                 eventLog += " -> Rolled 6! Bonus turn!";
             }
-            roomRepository.save(room);
+            saveRoom(room);
         }
 
         Map<String, Object> res = getRoomState(roomId);
@@ -349,16 +406,17 @@ public class PowerSnakeGameService {
         return res;
     }
 
-    @Transactional
     public Map<String, Object> useSwapPower(Long roomId, Long playerId, Long targetPlayerId) {
-        GameRoom room = roomRepository.findById(roomId)
-                .orElseThrow(() -> new RuntimeException("Room not found"));
+        GameRoom room = roomsById.get(roomId);
+        if (room == null) {
+            throw new RuntimeException("Room not found");
+        }
 
         if (!"IN_PROGRESS".equals(room.getStatus())) {
             throw new RuntimeException("Game is not in progress");
         }
 
-        List<RoomPlayer> players = roomPlayerRepository.findByRoomIdOrderByIdAsc(roomId);
+        List<RoomPlayer> players = getRoomPlayersSorted(roomId);
         RoomPlayer actor = players.stream()
                 .filter(p -> p.getPlayerId().equals(playerId))
                 .findFirst()
@@ -378,8 +436,8 @@ public class PowerSnakeGameService {
         actor.setPosition(target.getPosition());
         target.setPosition(tempPos);
 
-        roomPlayerRepository.save(actor);
-        roomPlayerRepository.save(target);
+        saveRoomPlayer(actor);
+        saveRoomPlayer(target);
 
         Map<String, Object> res = getRoomState(roomId);
         res.put("event", actor.getPlayerName() + " swapped positions with " + target.getPlayerName() + "!");
@@ -387,12 +445,13 @@ public class PowerSnakeGameService {
         return res;
     }
 
-    @Transactional
     public Map<String, Object> restartGame(Long roomId) {
-        GameRoom room = roomRepository.findById(roomId)
-                .orElseThrow(() -> new RuntimeException("Room not found"));
+        GameRoom room = roomsById.get(roomId);
+        if (room == null) {
+            throw new RuntimeException("Room not found");
+        }
 
-        List<RoomPlayer> players = roomPlayerRepository.findByRoomIdOrderByIdAsc(roomId);
+        List<RoomPlayer> players = getRoomPlayersSorted(roomId);
         if (players.isEmpty()) {
             return Map.of("error", "No players in room");
         }
@@ -403,7 +462,7 @@ public class PowerSnakeGameService {
             rp.setBoostCharges(0);
             rp.setSwapCharges(0);
             rp.setSkipNextTurns(0);
-            roomPlayerRepository.save(rp);
+            saveRoomPlayer(rp);
         }
 
         boolean seriesWasFinished = "FINISHED".equals(room.getStatus());
@@ -423,7 +482,7 @@ public class PowerSnakeGameService {
         room.setStatus("IN_PROGRESS");
         room.setWinnerId(null);
         room.setCurrentTurnPlayerId(players.get(0).getPlayerId());
-        roomRepository.save(room);
+        saveRoom(room);
 
         int nextRound = roomRoundNumber.getOrDefault(roomId, 1);
         Map<String, Object> res = getRoomState(roomId);
@@ -436,9 +495,11 @@ public class PowerSnakeGameService {
     }
 
     public Map<String, Object> getRoomState(Long roomId) {
-        GameRoom room = roomRepository.findById(roomId)
-                .orElseThrow(() -> new RuntimeException("Room not found"));
-        List<RoomPlayer> players = roomPlayerRepository.findByRoomIdOrderByIdAsc(roomId);
+        GameRoom room = roomsById.get(roomId);
+        if (room == null) {
+            throw new RuntimeException("Room not found");
+        }
+        List<RoomPlayer> players = getRoomPlayersSorted(roomId);
 
         int bestOf = roomBestOf.getOrDefault(roomId, 3);
         int hardLevel = roomHardLevel.getOrDefault(roomId, 1);
@@ -447,12 +508,12 @@ public class PowerSnakeGameService {
         int targetWins = (bestOf == 5) ? 3 : 2;
         Map<Long, Integer> winsMap = roomSeriesWins.getOrDefault(roomId, Map.of());
 
-        List leaderboardRows = new ArrayList();
-        List allPlayers = new ArrayList(playerRepository.findAll());
-        Collections.sort(allPlayers, (a, b) -> Integer.compare(((Player) b).getTotalWins(), ((Player) a).getTotalWins()));
+        List> leaderboardRows = new ArrayList<>();
+        List<Player> allPlayers = new ArrayList<>(playersById.values());
+        allPlayers.sort((a, b) -> Integer.compare(b.getTotalWins(), a.getTotalWins()));
         for (int i = 0; i < allPlayers.size() && i < 8; i++) {
-            Player p = (Player) allPlayers.get(i);
-            Map row = new LinkedHashMap();
+            Player p = allPlayers.get(i);
+            Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", p.getId());
             row.put("name", p.getName());
             row.put("totalWins", p.getTotalWins());
@@ -460,7 +521,7 @@ public class PowerSnakeGameService {
             leaderboardRows.add(row);
         }
 
-        Map state = new LinkedHashMap();
+        Map<String, Object> state = new LinkedHashMap<>();
         state.put("room", room);
         state.put("players", players);
         state.put("ladders", BASE_LADDERS);
