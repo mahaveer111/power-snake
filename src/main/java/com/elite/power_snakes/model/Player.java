@@ -1,16 +1,9 @@
 package com.elite.power_snakes.model;
 
-import jakarta.persistence.*;
-
-@Entity
-@Table(name = "players")
 public class Player {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(unique = true)
     private String username;
 
     private String password;
@@ -35,6 +28,10 @@ public class Player {
 
     public Long getId() {
         return id;
+    }
+
+    public void setId(Long id) {
+        this.id = id;
     }
 
     public String getUsername() {
